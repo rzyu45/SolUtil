@@ -1,9 +1,6 @@
 from .dhs_flow import DhsFlow
 from .hydraulic_mdl import HydraFlow
-from Solverz.num_api.Array import Array
-from Solverz import Var as SolVar, Param as SolParam, Model, heaviside, Abs, Eqn, exp, made_numerical, nr_method, Sign, \
-    Opt
-import networkx as nx
+from Solverz import Var as SolVar, Param as SolParam, Model, heaviside, Abs, Eqn, exp, made_numerical, nr_method, Sign
 import numpy as np
 import copy
 
@@ -660,60 +657,3 @@ class DhsFaultFlow:
             return np.max(np.abs(dF))
         else:
             return 1
-
-
-def remove_edge_by_idx(G, target_idx):
-    """
-    从图 G 中移除具有给定 idx 属性值的边。
-
-    :param G: networkx.Graph 或其子类的实例
-    :param target_idx: 要移除的边的 idx 属性值
-    """
-    edge_to_remove = None
-    for u, v, data in G.edges(data=True):
-        if data.get('idx') == target_idx:
-            edge_to_remove = (u, v)
-            break
-
-    if edge_to_remove is not None:
-        G.remove_edge(*edge_to_remove)
-        print(f"Edge with idx={target_idx} removed.")
-    else:
-        print(f"No edge found with idx={target_idx}.")
-
-
-def cal_H(slack_nodes,
-          Hset,
-          G: nx.DiGraph):
-    """
-    calculate H using depth-first search, for graph without self-loop and multiple edges
-    """
-    H = dict()
-    slack_nodes = slack_nodes.tolist()
-    H[slack_nodes[0]] = Hset[slack_nodes.index(0)]
-
-    def dfs(i):
-        for neighbor in list(G.successors(i)) + list(G.predecessors(i)):
-            if neighbor not in H:
-                if neighbor in G.successors(i):
-                    f = i
-                    t = neighbor
-                    fij = G[f][t]['f']
-                    cij = G[f][t]['c']
-                    H[t] = H[f] - cij * fij ** 2 * np.sign(fij)
-                elif neighbor in G.predecessors(i):
-                    f = neighbor
-                    t = i
-                    fij = G[f][t]['f']
-                    cij = G[f][t]['c']
-                    H[f] = H[t] + cij * fij ** 2 * np.sign(fij)
-                else:
-                    raise ValueError(f'{neighbor} neither successor nor predecessor!')
-                dfs(neighbor)
-
-    dfs(slack_nodes[0])
-
-    sorted_H = sorted(H.items(), key=lambda item: item[0])
-    H = [np.array(item[1]).reshape(-1) for item in sorted_H]
-
-    return np.asarray(H).reshape(-1)
