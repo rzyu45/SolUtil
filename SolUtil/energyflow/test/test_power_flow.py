@@ -16,6 +16,8 @@ shared with the cookbook IES chapter (a MATPOWER-format xlsx with
 ``bus`` / ``branch`` / ``gen`` / ``setting`` sheets parsed by
 ``load_mpc``).
 """
+import sys
+
 import numpy as np
 import pytest
 
@@ -83,16 +85,20 @@ def test_pf_scalar_path_is_deprecated(case_file):
         PowerFlow(case_file, loopeqn=False)
 
 
-def test_pf_two_instances_are_independent(case_file, datadir):
-    """Two PowerFlow objects in one process must not share a rendered module.
-
-    The LoopEqn build renders a module under a per-instance name. With a
-    fixed name the second instance got the first instance's F / J / y.
-    """
+def test_pf_two_instances_are_independent(case_file):
+    """Two PowerFlow objects in one process have independent models, params,
+    and initial states, and do not pollute ``sys.path``."""
+    path_before = list(sys.path)
     pf_a = PowerFlow(case_file)
     pf_b = PowerFlow(case_file)
+    assert sys.path == path_before
     assert pf_a.pfmdl is not pf_b.pfmdl
-    assert pf_a.pfmdl.F is not pf_b.pfmdl.F
+    assert pf_a.pfmdl.p is not pf_b.pfmdl.p
+    assert pf_a.y0 is not pf_b.y0
+
+    pf_a.Pg = pf_a.Pg * 1.1
+    pf_a.run()
     pf_b.run()
-    assert pf_b.run_succeed
+    assert pf_a.run_succeed and pf_b.run_succeed
     assert pf_b.Vm.shape == (pf_b.nb,)
+    assert not np.allclose(pf_a.Pg, pf_b.Pg)
