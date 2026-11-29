@@ -1,13 +1,8 @@
 """
 Solve gas flow equations using optimization
 """
-import os
-
-from pyomo.environ import (Reals, Var, AbstractModel, Set, Param, Constraint, minimize,
-                           SolverFactory, Objective, PositiveReals)
-from Solverz import Var as SolVar, Param as SolParam, Eqn, Model, made_numerical, nr_method, module_printer, Sign
+from Solverz import Var as SolVar, Param as SolParam, Eqn, Model, module_printer, Sign
 import numpy as np
-import pandas as pd
 from ..sysparser import load_ngs
 from .hydraulic_mdl import HydraFlow
 
@@ -76,28 +71,6 @@ class GasFlow:
             raise ValueError('Negative Square Pressure! Physically infeasible.')
         else:
             self.Pi = np.sqrt(self.gas_mdl.H)
-
-    def output_results(self, file):
-        fnd = []
-        tnd = []
-        for i, j in self.cgmdl.Arcs:
-            self.f.append(self.cgmdl.f[i, j].value)
-            fnd.append(i)
-            tnd.append(j)
-
-        pipe = {'idx': np.arange(len(self.f)),
-                'fnd': fnd,
-                'tnd': tnd,
-                'f': self.f}
-        node = {'idx': np.arange(len(self.Pi)),
-                'Pi': self.Pi}
-        pipe_df = pd.DataFrame(pipe)
-        node_df = pd.DataFrame(node)
-
-        with pd.ExcelWriter(file, engine='openpyxl') as writer:
-            # Write each DataFrame to a different sheet
-            pipe_df.to_excel(writer, sheet_name='pipe', index=False)
-            node_df.to_excel(writer, sheet_name='node', index=False)
 
 
 def mdl_ngs(gc, module_name, jit=True):

@@ -1,9 +1,8 @@
 import warnings
 
 from pyomo.environ import (Reals, Var, AbstractModel, Set, Param, Constraint, minimize,
-                           SolverFactory, Objective, PositiveReals)
+                           SolverFactory, Objective)
 import numpy as np
-from Solverz import Var as SolVar, Param as SolParam, Eqn, Model, made_numerical, nr_method, module_printer, Sign
 from Solverz.num_api.Array import Array
 from networkx import DiGraph, incidence_matrix
 
@@ -117,7 +116,6 @@ class HydraFlow:
         }
 
         self.cmdl = self.mdl.create_instance(data_dict)
-        # self.Hmdl, self.y0 = self.derive_H_mdl()
 
     def update_fs(self, fs1):
         for i in range(len(fs1)):
@@ -147,52 +145,9 @@ class HydraFlow:
             self.fs[i] = self.cmdl.fs_slack[i].value
 
         if len(self.slack_nodes) > 0:
-            # self.Hmdl.p['f'] = self.f
-            # sol = nr_method(self.Hmdl, self.y0)
-            # self.H = sol.y['H']
             self.cal_H()
         else:
             warnings.warn("No slack nodes! Cannot calculate H distribution!")
-
-    def derive_H_mdl(self):
-        """
-        The linear algebraic equations about node pressure, with pipe flow given as parameters.
-        """
-        m = Model()
-        m.f = SolParam('f', self.f)
-        m.H = SolVar('H', np.zeros(self.n_node))
-        m.c = SolParam('c', self.c)
-        m.Hset = SolParam('Hset', self.Hset)
-
-        for edge in range(self.n_pipe):
-            fnode = self.pipe_from[edge]
-            tnode = self.pipe_to[edge]
-            idx = edge
-            include_pipe = True
-
-            if len(self.pinloop) > 0:
-                # if there exists loop, omit the last pipe in the loop
-                if np.isclose(idx, np.where(self.pinloop != 0)[0][-1]):
-                    include_pipe = False
-
-            if include_pipe:
-                Hi = m.H[fnode]
-                Hj = m.H[tnode]
-                fij = m.f[idx]
-                rhs = m.c[idx] * fij ** 2 * Sign(fij) - (Hi - Hj)
-                m.__dict__[f'H_f_{fnode}_{tnode}'] = Eqn(f"H_f_{fnode}_{tnode}", rhs)
-
-        # node pressure equations
-        # for multi-slack cases, preserve only the first one, so that the equations would not be overdetermined
-        for node in self.slack_nodes[0:1]:
-            idx_slack = self.slack_nodes.tolist().index(node)
-            m.__dict__[f'H_{node}'] = Eqn(f'H_{node}',
-                                          m.H[node] - m.Hset[idx_slack])
-
-        sae, y0 = m.create_instance()
-        ae = made_numerical(sae, y0, sparse=True)
-
-        return ae, y0
 
     def cal_H(self):
         """

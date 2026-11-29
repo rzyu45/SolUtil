@@ -1,7 +1,3 @@
-import os
-import tempfile
-import sys
-import uuid
 import warnings
 
 from Solverz import (Var as SolVar, Param as SolParam, Eqn, Model,
@@ -12,7 +8,6 @@ from SolUtil.sysparser import load_mpc
 from SolUtil.sysparser.eps_function import bus_injections
 from scipy.sparse import csc_array
 import numpy as np
-import pandas as pd
 
 __all__ = ["PowerFlow"]
 
@@ -44,9 +39,9 @@ class PowerFlow:
         rather than the number of buses. This is the default since 0.9.0.
 
         ``LoopEqn`` is only supported by the Numba-JIT module path
-        (``module_printer``), not by the inline ``made_numerical`` path,
-        so the model is rendered to a temporary directory and imported.
-        This pays a one-off Numba compile cost.
+        (``made_numerical(..., backend='module')``), not by the inline path.
+        Solverz caches the compiled module on disk by structure, so the Numba
+        compile cost is paid once per structure.
 
         ``loopeqn=False`` selects the legacy per-bus scalar inline build.
         **It is deprecated and will be removed in a future release**; it
@@ -310,29 +305,20 @@ def generate_pf_module(pf: PowerFlow, module_name, jit=True, directory=None):
 
 def inline_pf_mdl(pf: PowerFlow):
     spf, y0 = pf.mdlpf_scalar()
-    npf = made_numerical(spf, y0, sparse=True)
+    npf = made_numerical(spf, y0, sparse=True, backend='inline')
     return npf, y0
 
 
 def loopeqn_pf_mdl(pf: PowerFlow):
-    """Build and import a LoopEqn power-flow module.
+    """Build a LoopEqn power-flow model via Solverz's cached module backend.
 
-    ``LoopEqn`` is only supported by the module printer path, so the
-    model is rendered to a temporary directory and imported back. The
-    returned ``mdl`` exposes the usual ``F`` / ``J`` / ``p`` interface
-    so ``PowerFlow.run`` works unchanged.
+    ``LoopEqn`` is only supported by the module backend, so this delegates to
+    ``made_numerical(..., backend='module', jit=True)``. Solverz caches the
+    compiled module by model structure without creating temporary directories
+    or modifying ``sys.path``, while returning a fresh ``nAE`` with its own
+    parameter dict and ``y0`` per call.
     """
     spf, y0 = pf.mdlpf_loopeqn()
-    tmpdir = tempfile.mkdtemp(prefix='solutil_pf_loopeqn_')
-    # One module name per PowerFlow instance. A fixed name made every later
-    # PowerFlow() in the same process reuse the first rendered module: the
-    # package was found in sys.modules and reloaded, but reload() only
-    # re-executes __init__.py, and the cached num_func / dependency
-    # submodules kept the first case's F, J, p and y.
-    module_name = f'pf_loopeqn_mdl_{uuid.uuid4().hex[:8]}'
-    module_printer(spf, y0, module_name, directory=tmpdir, jit=True).render()
-    if tmpdir not in sys.path:
-        sys.path.insert(0, tmpdir)
-    import importlib
-    mod = importlib.import_module(module_name)
-    return mod.mdl, mod.y
+    npf = made_numerical(spf, y0, sparse=True, backend='module', jit=True,
+                         name='pf_loopeqn')
+    return npf, y0

@@ -1,12 +1,7 @@
-import os
-
-from pyomo.environ import (Reals, Var, AbstractModel, Set, Param, Constraint, minimize,
-                           SolverFactory, Objective, PositiveReals)
 from Solverz import Var as SolVar, Param as SolParam, Eqn, Model, made_numerical, nr_method, module_printer, Sign, \
     heaviside, exp, Abs
 from SolUtil.sysparser import load_hs
 import numpy as np
-import pandas as pd
 from .hydraulic_mdl import HydraFlow
 
 __all__ = ["DhsFlow", "generate_dhs_module", "generate_temp_module"]
@@ -367,13 +362,13 @@ def mdl_dhs(hc):
 
 def inline_dhs_mdl(hc):
     heat, y0 = mdl_dhs(hc)
-    nheat = made_numerical(heat, y0, sparse=True)
+    nheat = made_numerical(heat, y0, sparse=True, backend='inline')
     return nheat, y0
 
 
 def inline_temp_mdl(hc):
     temp, y0 = mdl_temp(hc)
-    ntemp = made_numerical(temp, y0, sparse=True)
+    ntemp = made_numerical(temp, y0, sparse=True, backend='inline')
     return ntemp, y0
 
 
