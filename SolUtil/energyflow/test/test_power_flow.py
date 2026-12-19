@@ -102,3 +102,118 @@ def test_pf_two_instances_are_independent(case_file):
     assert pf_a.run_succeed and pf_b.run_succeed
     assert pf_b.Vm.shape == (pf_b.nb,)
     assert not np.allclose(pf_a.Pg, pf_b.Pg)
+
+
+def _capture_loopeqn_backend(monkeypatch, *, backend=None):
+    """Run ``loopeqn_pf_mdl`` against a stub ``PowerFlow`` and return the kwargs
+    forwarded to ``made_numerical``."""
+    import SolUtil.energyflow.power_flow as pf_mod
+
+    sentinel_spf = object()
+    sentinel_y0 = object()
+    sentinel_npf = object()
+    captured = {}
+
+    class _StubPF:
+        def mdlpf_loopeqn(self):
+            return sentinel_spf, sentinel_y0
+
+    def _fake_made_numerical(spf, y0, **kwargs):
+        captured['spf'] = spf
+        captured['y0'] = y0
+        captured.update(kwargs)
+        return sentinel_npf
+
+    monkeypatch.setattr(pf_mod, 'made_numerical', _fake_made_numerical)
+    npf, y0 = pf_mod.loopeqn_pf_mdl(_StubPF(), backend=backend)
+    assert npf is sentinel_npf
+    assert y0 is sentinel_y0
+    assert captured['spf'] is sentinel_spf
+    assert captured['y0'] is sentinel_y0
+    assert captured['sparse'] is True
+    assert captured['jit'] is True
+    assert captured['name'] == 'pf_loopeqn'
+    return captured['backend']
+
+
+def _backend_mod():
+    import importlib
+    return importlib.import_module('Solverz.code_printer.backend')
+
+
+def test_loopeqn_backend_inline_falls_back_to_module_without_available_backends(monkeypatch):
+    """Solverz 0.12.0 compatibility: missing ``available_backends`` falls back
+    from ``'inline'`` to ``'module'``."""
+    backend_mod = _backend_mod()
+
+    monkeypatch.setattr(backend_mod, 'get_backend', lambda: 'inline')
+    monkeypatch.delattr(backend_mod, 'available_backends', raising=False)
+    assert _capture_loopeqn_backend(monkeypatch) == 'module'
+
+
+def test_loopeqn_backend_inline_falls_back_to_module_when_no_solarz(monkeypatch):
+    """Global ``'inline'`` falls back to ``'module'`` when ``'Solarz'`` is not
+    among ``available_backends()``."""
+    backend_mod = _backend_mod()
+
+    monkeypatch.setattr(backend_mod, 'get_backend', lambda: 'inline')
+    monkeypatch.setattr(
+        backend_mod, 'available_backends', lambda: ('inline', 'module'),
+        raising=False,
+    )
+    assert _capture_loopeqn_backend(monkeypatch) == 'module'
+
+
+@pytest.mark.parametrize('avail,expected', [
+    (('inline', 'module', 'Solarz'), 'Solarz'),
+    (('inline', 'module', 'solarz'), 'solarz'),
+])
+def test_loopeqn_backend_inline_prefers_solarz_when_available(
+        monkeypatch, avail, expected):
+    """Global ``'inline'`` selects ``'Solarz'`` (case-insensitively) when
+    registered in ``available_backends()``."""
+    backend_mod = _backend_mod()
+
+    monkeypatch.setattr(backend_mod, 'get_backend', lambda: 'inline')
+    monkeypatch.setattr(
+        backend_mod, 'available_backends', lambda: avail, raising=False,
+    )
+    assert _capture_loopeqn_backend(monkeypatch) == expected
+
+
+def test_loopeqn_backend_respects_set_backend_module(monkeypatch):
+    """Explicit ``Solverz.set_backend('module')`` passes ``'module'`` through
+    even if ``'Solarz'`` is available."""
+    backend_mod = _backend_mod()
+
+    monkeypatch.setattr(
+        backend_mod, 'available_backends',
+        lambda: ('inline', 'module', 'Solarz'),
+        raising=False,
+    )
+    with backend_mod.backend('module'):
+        assert _capture_loopeqn_backend(monkeypatch) == 'module'
+
+
+@pytest.mark.parametrize('selected', ['Solarz', 'custom_backend'])
+def test_loopeqn_backend_passes_through_non_inline_global_backend(
+        monkeypatch, selected):
+    """Any non-``'inline'`` global backend is passed through unchanged."""
+    backend_mod = _backend_mod()
+
+    monkeypatch.setattr(backend_mod, 'get_backend', lambda: selected)
+    assert _capture_loopeqn_backend(monkeypatch) == selected
+
+
+def test_loopeqn_backend_explicit_kwarg_overrides_global(monkeypatch):
+    """Explicit ``loopeqn_pf_mdl(pf, backend=...)`` wins over global backend."""
+    backend_mod = _backend_mod()
+
+    monkeypatch.setattr(backend_mod, 'get_backend', lambda: 'inline')
+    monkeypatch.setattr(
+        backend_mod, 'available_backends',
+        lambda: ('inline', 'module', 'Solarz'),
+        raising=False,
+    )
+    assert _capture_loopeqn_backend(monkeypatch, backend='module') == 'module'
+    assert _capture_loopeqn_backend(monkeypatch, backend='custom') == 'custom'
