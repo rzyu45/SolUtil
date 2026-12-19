@@ -38,10 +38,11 @@ class PowerFlow:
         Jacobian assembly scale with the number of equation *blocks*
         rather than the number of buses. This is the default since 0.9.0.
 
-        ``LoopEqn`` is only supported by the Numba-JIT module path
-        (``made_numerical(..., backend='module')``), not by the inline path.
-        Solverz caches the compiled module on disk by structure, so the Numba
-        compile cost is paid once per structure.
+        ``LoopEqn`` is not supported by the ``'inline'`` path, so the build
+        respects Solverz's global build backend (``get_backend()``) and falls
+        back from ``'inline'`` to ``'Solarz'`` when available or ``'module'``
+        otherwise. Solverz caches the compiled module on disk by structure, so
+        the compile cost is paid once per structure.
 
         ``loopeqn=False`` selects the legacy per-bus scalar inline build.
         **It is deprecated and will be removed in a future release**; it
@@ -309,16 +310,47 @@ def inline_pf_mdl(pf: PowerFlow):
     return npf, y0
 
 
-def loopeqn_pf_mdl(pf: PowerFlow):
-    """Build a LoopEqn power-flow model via Solverz's cached module backend.
+def _resolve_loopeqn_backend(backend=None):
+    """Resolve the Solverz build backend for ``LoopEqn`` power-flow models.
 
-    ``LoopEqn`` is only supported by the module backend, so this delegates to
-    ``made_numerical(..., backend='module', jit=True)``. Solverz caches the
-    compiled module by model structure without creating temporary directories
-    or modifying ``sys.path``, while returning a fresh ``nAE`` with its own
-    parameter dict and ``y0`` per call.
+    An explicit ``backend`` is returned unchanged. When ``backend`` is
+    ``None``, Solverz's global build backend is read via
+    ``Solverz.code_printer.backend.get_backend()``. Because ``'inline'`` does
+    not support ``LoopEqn``, an ``'inline'`` global selection falls back to
+    ``'Solarz'`` when registered in ``available_backends()`` and otherwise to
+    ``'module'``. Any other selected backend (such as ``'module'`` or a
+    registered plugin backend) is passed through unchanged.
+    """
+    if backend is not None:
+        return backend
+
+    import importlib
+
+    backend_mod = importlib.import_module('Solverz.code_printer.backend')
+    current = backend_mod.get_backend()
+    if str(current).lower() == 'inline':
+        avail_fn = getattr(backend_mod, 'available_backends', None)
+        if avail_fn is not None:
+            for name in avail_fn():
+                if str(name).lower() == 'solarz':
+                    return name
+        return 'module'
+    return current
+
+
+def loopeqn_pf_mdl(pf: PowerFlow, backend=None):
+    """Build a LoopEqn power-flow model via Solverz's configured build backend.
+
+    Respects Solverz's global build backend (``get_backend()``) unless an
+    explicit ``backend`` is passed. Because ``LoopEqn`` is not supported by the
+    ``'inline'`` backend, a global ``'inline'`` selection falls back to
+    ``'Solarz'`` if registered in ``available_backends()`` and otherwise to
+    ``'module'``. Solverz caches the compiled module by model structure without
+    creating temporary directories or modifying ``sys.path``, while returning a
+    fresh ``nAE`` with its own parameter dict and ``y0`` per call.
     """
     spf, y0 = pf.mdlpf_loopeqn()
-    npf = made_numerical(spf, y0, sparse=True, backend='module', jit=True,
-                         name='pf_loopeqn')
+    resolved_backend = _resolve_loopeqn_backend(backend)
+    npf = made_numerical(spf, y0, sparse=True, backend=resolved_backend,
+                         jit=True, name='pf_loopeqn')
     return npf, y0
